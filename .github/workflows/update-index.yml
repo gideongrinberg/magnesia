@@ -1,0 +1,60 @@
+name: Update SPOC index
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-index
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # uv installs Python itself from each script's `requires-python`.
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: "scripts/*.py"
+
+      - name: Build index from MAST
+        run: uv run scripts/build_index.py
+
+      - name: Compare against registry
+        id: registry
+        run: |
+          TAG="data-$(date -u +%Y%m%dT%H%M%SZ)"
+          uv run scripts/update_registry.py "$TAG"
+          if git diff --quiet -- src/magnesia/data/registry.txt; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Upload first, so the registry never points at assets that don't exist yet.
+      - name: Publish data release
+        if: steps.registry.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.registry.outputs.tag }}" build/index/*.csv.gz \
+            --title "SPOC index ${{ steps.registry.outputs.tag }}" \
+            --notes "Automated rebuild of the SPOC light-curve index from MAST bulk-download scripts." \
+            --latest=false
+
+      - name: Commit registry
+        if: steps.registry.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/magnesia/data/registry.txt
+          git commit -m "Update SPOC index registry to ${{ steps.registry.outputs.tag }}"
+          git push
