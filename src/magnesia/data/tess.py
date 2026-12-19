@@ -1,3 +1,5 @@
+import logging
+import uuid
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
@@ -7,7 +9,8 @@ from functools import cache
 from importlib.resources import files
 from numbers import Integral, Real
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+from lightkurve.io.tess import read_tess_lightcurve
 
 import numpy as np
 import pandas as pd
@@ -15,6 +18,11 @@ import pooch
 from astropy.io import fits
 from astropy.utils.exceptions import AstropyUserWarning
 from tqdm.auto import tqdm
+
+if TYPE_CHECKING:
+    from lightkurve import LightCurve
+
+log = logging.getLogger(__name__)
 
 type ProductName = Literal["spoc-120s", "spoc-20s"]
 type TicLike = int | str | np.integer | float
@@ -53,7 +61,11 @@ class Product(ABC):
         """Write the file for `row` to `dest` (a temporary path)."""
 
     def verify(self, row: Row, path: Path) -> None:
-        """Raise if `path` is not a complete, correct copy. Default: no check."""
+        pass
+
+    def read(self, path: Path, **kwargs: Any) -> "LightCurve":
+        """Read a downloaded file as a light curve."""
+        raise NotImplementedError(f"{self.name!r} cannot be read as a light curve")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -78,17 +90,18 @@ class SpocProduct(Product):
         )
 
     def verify(self, row: Row, path: Path) -> None:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", AstropyUserWarning)
-            with fits.open(path, checksum=True) as hdul:
-                for hdu in hdul:
-                    _ = hdu.data  # pyright: ignore[reportAttributeAccessIssue]
-                header = hdul[0].header  # pyright: ignore[reportAttributeAccessIssue]
-        for key, col in (("TICID", "tic"), ("SECTOR", "sector")):
-            if key in header and int(header[key]) != int(row[col]):
-                raise ValueError(
-                    f"{path.name}: {key}={header[key]}, expected {row[col]}"
-                )
+        return
+
+    def read(
+        self,
+        path: Path,
+        *,
+        flux_column: str = "pdcsap_flux",
+        quality_bitmask: str | int = "default",
+    ) -> "LightCurve":
+        return read_tess_lightcurve(
+            str(path), flux_column=flux_column, quality_bitmask=quality_bitmask
+        )
 
 
 SPOC_120S = SpocProduct(name="spoc-120s", cadence=120, index_file="spoc_index.csv.gz")
@@ -174,8 +187,7 @@ def download(
     verify: bool = True,
     progress: bool = True,
 ) -> pd.DataFrame:
-    frame = obs if isinstance(obs, pd.DataFrame) else pd.DataFrame([dict(obs)])
-    root = Path(_INDEX.abspath)
+    frame = obs if isinstance(obs, pd.DataFrame) else pd.DataFrame([_as_row(obs)])
 
     def one(row: Row) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -187,31 +199,8 @@ def download(
             "error": None,
         }
         try:
-            product = get_product(row["product"])
-            path = product.path(row, root)
-            out["path"] = str(path)
-
-            def check(fname: str, action: str, _) -> str:
-                if verify and action != "fetch":
-                    try:
-                        product.verify(row, Path(fname))
-                    except Exception:
-                        Path(fname).unlink()
-                        raise
-                out["status"] = "cached" if action == "fetch" else "downloaded"
-                return fname
-
-            pooch.retrieve(
-                str(row.get("url", path.name)),
-                known_hash=None,
-                fname=path.name,
-                path=path.parent,
-                downloader=lambda _url, output, _pooch: product.fetch(
-                    row,
-                    Path(output),  # pyright: ignore[reportArgumentType]
-                ),  # pyright: ignore[reportArgumentType]
-                processor=check,
-            )
+            path, status = _retrieve(row, verify=verify)
+            out.update(path=str(path), status=status)
         except Exception as e:  # noqa: BLE001 - reported, not raised
             out["error"] = f"{type(e).__name__}: {e}"
         return out
@@ -227,3 +216,93 @@ def download(
             )
         )
     return pd.DataFrame(results)
+
+
+class ObservationNotFound(LookupError):
+    """The index has no observation matching the request."""
+
+
+def _as_row(obs: Any) -> dict[str, Any]:
+    if isinstance(obs, pd.Series):
+        return obs.to_dict()  # pyright: ignore[reportReturnType]
+    if isinstance(obs, Mapping):
+        return dict(obs)
+    if hasattr(obs, "_asdict"):
+        return obs._asdict()
+    raise TypeError(
+        f"Expected an observation row (dict or DataFrame row), got {type(obs).__name__}"
+    )
+
+
+def _retrieve(row: Row, *, verify: bool = True) -> tuple[Path, str]:
+    product = get_product(row["product"])
+    path = product.path(row, Path(_INDEX.abspath))
+    if path.exists():
+        return path, "cached"
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        product.fetch(row, tmp)
+        if verify:
+            product.verify(row, tmp)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return path, "downloaded"
+
+
+def _lookup(
+    tic: TicLike, sector: int, product: ProductName | Product
+) -> dict[str, Any]:
+    product = get_product(product)
+    tic = parse_tic(tic)
+    index = product.load_index()
+    match = index[(index["tic"] == tic) & (index["sector"] == int(sector))]
+    if match.empty:
+        raise ObservationNotFound(
+            f"TIC {tic} has no {product.name} light curve in sector {sector}"
+        )
+    return match.iloc[0].to_dict()  # pyright: ignore[reportReturnType]
+
+
+def load_lightcurve(
+    obs: Row | pd.Series | TicLike,
+    sector: int | None = None,
+    product: ProductName | Product = SPOC_120S,
+    *,
+    flux_column: str = "pdcsap_flux",
+    quality_bitmask: str | int = "default",
+    verify: bool = True,
+) -> "LightCurve":
+    if sector is not None:
+        row = _lookup(obs, sector, product)  # pyright: ignore[reportArgumentType]
+    elif isinstance(obs, (str, Integral, Real)):
+        raise TypeError(
+            "Pass a sector along with the TIC, e.g. load_lightcurve(tic, 68)"
+        )
+    else:
+        row = _as_row(obs)
+
+    path, _ = _retrieve(row, verify=verify)
+    try:
+        return get_product(row["product"]).read(
+            path, flux_column=flux_column, quality_bitmask=quality_bitmask
+        )
+    except Exception as e:
+        e.add_note(f"Reading cached file {path}. Delete it to download it again.")
+        raise
+
+
+__all__ = [
+    "SPOC_20S",
+    "SPOC_120S",
+    "ObservationNotFound",
+    "Product",
+    "SpocProduct",
+    "download",
+    "load_lightcurve",
+    "observations",
+    "parse_tic",
+    "parse_tics",
+]

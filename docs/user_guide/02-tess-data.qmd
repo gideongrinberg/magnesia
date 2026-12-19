@@ -1,0 +1,78 @@
+---
+title: Working with TESS Data
+---
+
+Most TESS analyses require downloading for specific target stars and then processing them, either interactively or in a pipeline.
+While lightkurve's `search_lightcurve` is sufficient for a few stars, it becomes slow and fragile for hundreds or thousands.
+
+The `magnesia.data.tess` module replaces per-star queries using a pre-built index of SPOC lightcurves published by MAST, so finding the observations of a large catalog of target stars becomes a single table lookup.
+The module also provides utilities for downloading the lightcurves, in bulk or individually, and caches them automatically.
+
+Throughout the module, we use the following terms:
+
+- A *target* is a single star, identified by a unique TIC ID.
+- A *product* is a type of lightcurve, such as a 20s cadence SPOC lightcurve (`spoc-20s`) or a 2m cadence SPOC lightcurve (`spoc-120s`). In the future, the module will be extended to support other sources, such as TESS-FFI, QLP, CDIPS, `eleanor`, and FFI cutouts.
+- An *observation* is a lightcurve from a specific product for a specific target in a single sector.
+
+## Examples
+### Loading Single Lightcurves
+```{python}
+from magnesia.data import tess
+lc = tess.load_lightcurve("TIC 168789840", 31)
+lc.scatter()
+```
+
+This gives us a `lightkurve.LightCurve` object, which we can manipulate in all the standard ways (`plot`, `scatter`, etc). 
+We can also load a lightcurve with the faster 20s cadence:
+
+```{python}
+lc = tess.load_lightcurve(368129164, 50, product="spoc-20s")
+pg = lc.to_periodogram() # it's a standard lightkurve object
+lc.fold(period=pg.period_at_max_power).scatter()
+```
+
+The file is only downloaded on the first use, and otherwise it's loaded from the cache.
+
+### Finding Multiple Observations
+We can identify all the SPOC lightcurves of 368129164, keeping the 20s where possible and falling back to the 2m otherwise:
+
+```{python}
+obs = tess.observations(368129164, products=["spoc-20s", "spoc-120s"], one_per_sector=True)
+obs
+```
+
+### Processing Many Lightcurves 
+Identify all the observations:
+```{python}
+my_targets = ["177309964", "TIC_425933644", 206544316, "TIC300651846"]
+obs = tess.observations(my_targets)
+obs
+```
+
+Then download them in parallel:
+```python
+report = tess.download(obs, workers=16)
+ok = obs.merge(report[["tic", "sector", "product", "status"]])
+ok = ok[ok.status != "failed"]
+```
+
+Next, we can use the resulting lightcurves:
+```python
+results = []
+for row in obs.itertuples():
+    lc = tess.load_lightcurve(row)
+    results.append({"tic": row.tic, "sector": row.sector, "std": lc.flux.std()})
+```
+## The Cache
+By default, all files (the MAST indices and downloaded lightcurves) are saved to a directory called `magnesia` in your OS's default cache location:
+
+- Linux: ~/.cache/magnesia
+- MacOS: /Library/Caches/magnesia
+- Windows: C:\Users\<you>\AppData\Local\magnesia\magnesia\Cache
+
+You can change the cache location by setting the `MAGNESIA_CACHE_DIR` environment variable before importing `magnesia.data.tess`. If you point it at `~/.lightkurve/cache`, it will reuse lightkurve's cache, but it'll also pollute it with other files. 
+
+## Future Plans
+- Add support for other products
+- Enable downloading from S3 instead of MAST
+- Make `observations` work with `DataFrame` target lists.
