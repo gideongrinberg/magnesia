@@ -50,7 +50,7 @@ def build_spoc_index(product: Literal["lc", "fast-lc"] = "lc"):
     sector_list = get_text(
         "https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_ffi-tp-lc-dv.html",
     )
-    sectors = SCRIPT_PATTERNS[product].findall(sector_list)
+    sectors = sorted(set(SCRIPT_PATTERNS[product].findall(sector_list)), key=int)
     if not sectors:
         raise RuntimeError(
             "No sectors found on MAST bulk download page, layout may have changed."
@@ -61,13 +61,17 @@ def build_spoc_index(product: Literal["lc", "fast-lc"] = "lc"):
         url = f"https://archive.stsci.edu/missions/tess/download_scripts/sector/tesscurl_sector_{sector}_{product}.sh"
         script = get_text(url)
         schema = {"tic": int, "sector": int, "url": str}
-        dfs.append(pd.DataFrame(
-            m.groupdict() for m in OBSERVATION_PATTERN.finditer(script)
-        ).astype(schema).select(["tic", "sector", "url"]))
+        dfs.append(
+            pd.DataFrame(m.groupdict() for m in OBSERVATION_PATTERN.finditer(script))
+            .astype(schema)
+            .select(["tic", "sector", "url"])
+        )
 
     df = pd.concat(dfs)
     df["cadence"] = 20 if product == "fast-lc" else 120
-    return df.select(["tic", "sector", "url", "cadence"])
+    return df.select(["tic", "sector", "url", "cadence"]).sort_values(
+        ["sector", "tic"], ignore_index=True
+    )
 
 
 spoc_index = build_spoc_index(product="lc")
@@ -79,6 +83,12 @@ best_index = (
 )
 
 compression_settings = {"method": "gzip", "mtime": 0}
-spoc_index.to_csv(INDEX_DIR / "spoc_index.csv.gz", index=False, compression=compression_settings)
-fast_index.to_csv(INDEX_DIR / "spoc_fast_index.csv.gz", index=False, compression=compression_settings)
-best_index.to_csv(INDEX_DIR / "spoc_best_index.csv.gz", index=False, compression=compression_settings)
+spoc_index.to_csv(
+    INDEX_DIR / "spoc_index.csv.gz", index=False, compression=compression_settings
+)
+fast_index.to_csv(
+    INDEX_DIR / "spoc_fast_index.csv.gz", index=False, compression=compression_settings
+)
+best_index.to_csv(
+    INDEX_DIR / "spoc_best_index.csv.gz", index=False, compression=compression_settings
+)
