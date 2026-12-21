@@ -1,3 +1,3 @@
-spoc_best_index.csv.gz sha256:0cad09048dd79eba4834c23498cdff312a3770884090c03dbbdf0dbe4cceb295 https://github.com/gideongrinberg/magnesia/releases/download/data-20261218T225616Z/spoc_best_index.csv.gz
-spoc_fast_index.csv.gz sha256:697b03eeb7575d77c920760f8e111ba8164f5eb5f2c6088108202a4df367caaa https://github.com/gideongrinberg/magnesia/releases/download/data-20261218T225616Z/spoc_fast_index.csv.gz
-spoc_index.csv.gz sha256:9263e557eb61d94584312479b75f6255787e4a1e13558d5165036bd141ddf9ca https://github.com/gideongrinberg/magnesia/releases/download/data-20261218T225616Z/spoc_index.csv.gz
+spoc_best_index.csv.gz sha256:0cad09048dd79eba4834c23498cdff312a3770884090c03dbbdf0dbe4cceb295 https://github.com/gideongrinberg/magnesia/releases/download/data-20261221T145402Z/spoc_best_index.csv.gz
+spoc_fast_index.csv.gz sha256:aee7654fe67c412332c6f47ba78740f8d100200c263b9838ca24d7c8101f820b https://github.com/gideongrinberg/magnesia/releases/download/data-20261221T145402Z/spoc_fast_index.csv.gz
+spoc_index.csv.gz sha256:726498020177bc4d60b697ab054ebc77914e937d4c2865f806d9d431cd536ca4 https://github.com/gideongrinberg/magnesia/releases/download/data-20261221T145402Z/spoc_index.csv.gz
