@@ -1,23 +1,21 @@
 import logging
 import uuid
-import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cache
-from importlib.resources import files
 from numbers import Integral, Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-from lightkurve.io.tess import read_tess_lightcurve
 
 import numpy as np
 import pandas as pd
 import pooch
-from astropy.io import fits
-from astropy.utils.exceptions import AstropyUserWarning
+from lightkurve.io.tess import read_tess_lightcurve
 from tqdm.auto import tqdm
+
+from magnesia.data._data import _DATA_DIR
 
 if TYPE_CHECKING:
     from lightkurve import LightCurve
@@ -34,7 +32,7 @@ _INDEX = pooch.create(
     env="MAGNESIA_CACHE_DIR",
     retry_if_failed=3,
 )
-with files("magnesia.data").joinpath("registry.txt").open() as f:
+with _DATA_DIR.joinpath("registry.txt").open() as f:
     _INDEX.load_registry(f)  # pyright: ignore[reportArgumentType]
 
 
@@ -98,6 +96,7 @@ class SpocProduct(Product):
         *,
         flux_column: str = "pdcsap_flux",
         quality_bitmask: str | int = "default",
+        **kwargs
     ) -> "LightCurve":
         return read_tess_lightcurve(
             str(path), flux_column=flux_column, quality_bitmask=quality_bitmask

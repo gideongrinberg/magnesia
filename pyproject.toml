@@ -21,8 +21,12 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "astroquery>=0.4.12",
+    "curl-cffi>=0.17.1",
     "great-docs>=0.18.0",
+    "ipykernel>=7.4.0",
     "pandas-stubs>=3.1.2.261202",
+    "pyvo>=1.10.0",
     "requests>=2.34.2",
 ]
 

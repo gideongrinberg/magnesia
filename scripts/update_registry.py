@@ -4,9 +4,11 @@ from pathlib import Path
 
 import pooch
 
+from magnesia.data._data import _DATA_DIR
+
 ROOT = Path(__file__).parents[1]
 BUILD_DIR = ROOT / "build" / "index"
-REGISTRY = ROOT / "src" / "magnesia" / "data" / "registry.txt"
+REGISTRY = _DATA_DIR.joinpath("registry.txt")
 REPO = os.environ.get("GITHUB_REPOSITORY", "OWNER/magnesia")
 
 

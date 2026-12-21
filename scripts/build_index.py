@@ -62,7 +62,7 @@ def build_spoc_index(product: Literal["lc", "fast-lc"] = "lc"):
         script = get_text(url)
         schema = {"tic": int, "sector": int, "url": str}
         dfs.append(
-            pd.DataFrame(m.groupdict() for m in OBSERVATION_PATTERN.finditer(script))
+            pd.DataFrame(m.groupdict() for m in OBSERVATION_PATTERN.finditer(script))  # pyright: ignore[reportCallIssue]
             .astype(schema)
             .select(["tic", "sector", "url"])
         )
