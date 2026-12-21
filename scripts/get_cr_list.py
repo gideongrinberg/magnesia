@@ -15,19 +15,19 @@ Aggregates a list of all known complex rotators (aka scallop shells/complex peri
 import io
 
 import pandas as pd
-from astropy import units as u
 from astropy.table import Table
-from curl_cffi import requests as cffi_requests
-from pyvo.dal import TAPService
+from astroquery.mast import Catalogs
+from curl_cffi import requests
 
 from magnesia.data._data import _DATA_DIR
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"}
-simbad = TAPService("https://simbad.cfa.harvard.edu/simbad/sim-tap")
-mast = TAPService("https://mast.stsci.edu/vo-tap/api/v0.1/tic")
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+}
+
 
 def get_url(url: str) -> str:
-    r = cffi_requests.get(url, headers=HEADERS, timeout=60)
+    r = requests.get(url, headers=HEADERS, timeout=60)
     r.raise_for_status()
     return r.text
 
@@ -51,27 +51,16 @@ def add_ids(ids: list | str, source: str):
         sources.extend([source] * len(ids))
 
 
-def get_table(ids):
-    id_list = ", ".join(f"'{i}'" for i in ids)
-    q = f"""
-    SELECT b.main_id AS "Name", i.id AS "Original_ID", t.id AS "TIC",
-           b.ra AS "RA", b.dec AS "Dec"
-    FROM ident AS i
-    JOIN basic AS b ON b.oid = i.oidref
-    LEFT JOIN ident AS t ON t.oidref = b.oid AND t.id LIKE 'TIC %'
-    WHERE i.id IN ({id_list})
-    """
-    return simbad.run_sync(q).to_table().to_pandas()
-
 original_ids = []
 sources = []
 bibcodes = {
     "Rebull 2016": "2016AJ....152..114R",
     "Stauffer 2017": "2017AJ....153..152S",
-    "Stauffer 2018": "2018AJ....156..275S",
+    "Stauffer 2018": "2018AJ....155...63S",
     "Zhan 2019": "2019ApJ...876..127Z",
     "Bouma 2020": "2020AJ....160...86B",
     "Stauffer 2021": "2021AJ....161...60S",
+    "Palumbo 2022": "2022ApJ...925...75P",
     "Popinchalk 2023": "2023ApJ...945..114P",
     "Bouma 2024": "2024AJ....167...38B",
 }
@@ -129,6 +118,10 @@ for tbl in s21tbls:
 
 add_ids(s21ids, "Stauffer 2021")
 
+# Palumbo 2022
+p22ids = ["TIC 234284556"]
+add_ids(p22ids, "Palumbo 2022")
+
 # Popinchalk 2023
 p23ids = [f"TIC {t}" for t in [165184400, 141306513, 65347864]]
 add_ids(p23ids, "Popinchalk 2023")
@@ -142,20 +135,23 @@ b24table = Table.read(
 
 b24table = b24table[b24table["Qual"] == 1]
 add_ids(["TIC " + str(tic) for tic in b24table["TIC"]], "Bouma 2024")
+
 # %%
+df = pd.DataFrame({"original_id": original_ids, "source": sources})
+df["EPIC"] = df["original_id"].where(df["original_id"].str.startswith("EPIC"), None)
+df["TIC"] = df["original_id"].where(df["original_id"].str.startswith("TIC"), None)
 
-df = pd.DataFrame({"Original_ID": original_ids, "Source": sources})
-df["EPIC"] = df["Original_ID"].where(df["Original_ID"].str.startswith("EPIC"), None)
-df["TIC"] = df["Original_ID"].where(df["Original_ID"].str.startswith("TIC"), None)
-
-xmatch = pd.read_csv("https://exofop.ipac.caltech.edu/tess/k2ticxmatch_20210831.csv.gz", dtype={
-    "tid": "Int64",
-    "epic": "Int64",
-    "ra": float,
-    "dec": float,
-    "k2": float,
-    "notes": str
-})
+xmatch = pd.read_csv(
+    "https://exofop.ipac.caltech.edu/tess/k2ticxmatch_20210831.csv.gz",
+    dtype={
+        "tid": "Int64",
+        "epic": "Int64",
+        "ra": float,
+        "dec": float,
+        "k2": float,
+        "notes": str,
+    },
+)
 
 xmatch = xmatch.drop_duplicates(subset=["tid"]).drop_duplicates(subset=["epic"])
 epic_to_tic = xmatch.set_index("epic")["tid"]
@@ -166,26 +162,72 @@ tic_ids = df["TIC"].str.extract(r"(\d+)", expand=False).astype("Int64")
 
 df["EPIC"] = df["EPIC"].fillna("EPIC " + tic_ids.map(tic_to_epic).astype("string"))
 df["TIC"] = df["TIC"].fillna("TIC " + epic_ids.map(epic_to_tic).astype("string"))
-df = df[["TIC", "Original_ID", "Source"]]
-df = df.drop_duplicates(subset=["TIC"], keep="first")
+df = df[["TIC", "original_id", "source"]]
 
-ids = [tic.split()[1] for tic in df["TIC"]]
-query = f"""
-SELECT 
-    id as TIC, 
-    gaia as GAIA_DR2, 
-    ra as RA, 
-    dec as Dec
-FROM dbo.CatalogRecord
-WHERE ID in ({", ".join(ids)})
-"""
-result = mast.run_sync(query).to_table()
+tic_corrections = {
+    "EPIC 204364515": "TIC 1259657177",
+    "EPIC 246682490": "TIC 502809982",
+    "TIC 289840928": "TIC 289840926",
+}
+df["TIC"] = df["original_id"].map(tic_corrections).fillna(df["TIC"])
+df = df.drop_duplicates(subset=["TIC"], keep="first").reset_index(drop=True)
 
-result_df: pd.DataFrame = result.to_pandas()
-result_df["TIC"] =  "TIC " + result_df["tic"].astype(str)
-result_df["RA"] = result_df["ra"]
-result_df["Dec"] = result_df["dec"]
-result_df["Gaia_DR2"] = result_df["gaia_dr2"]
-df = result_df[["TIC", "RA", "Dec", "Gaia_DR2"]].merge(df, on="TIC")
+# %%
+ids = [int(tic.split()[1]) for tic in df["TIC"]]
+tic8 = Catalogs.query_criteria(catalog="Tic", ID=ids).to_pandas()
+result_df = tic8.rename(
+    columns={
+        "GAIA": "gaia_dr2",
+        "TWOMASS": "2mass",
+        "Tmag": "tmag",
+        "plx": "parallax",
+        "d": "dist_pc",
+        "pmRA": "pmra",
+        "pmDEC": "pmdec",
+        "gaiabp": "gaia_bp",
+        "gaiarp": "gaia_rp",
+    }
+)
 
-df.to_csv(str(_DATA_DIR.joinpath("cr_catalog.csv")), index=False)
+result_df["TIC"] = "TIC " + result_df["ID"].astype(str)
+result_df = result_df[
+    [
+        "TIC",
+        "gaia_dr2",
+        "2mass",
+        "ra",
+        "dec",
+        "tmag",
+        "parallax",
+        "dist_pc",
+        "pmra",
+        "pmdec",
+        "gaia_bp",
+        "gaia_rp",
+    ]
+]
+
+# %%
+df = result_df.merge(df, on="TIC")
+df["bibcode"] = df["source"].map(bibcodes)
+df[
+    [
+        "TIC",
+        "original_id",
+        "source",
+        "bibcode",
+        "gaia_dr2",
+        "2mass",
+        "ra",
+        "dec",
+        "tmag",
+        "parallax",
+        "dist_pc",
+        "pmra",
+        "pmdec",
+        "gaia_bp",
+        "gaia_rp",
+    ]
+].to_csv(str(_DATA_DIR.joinpath("cr_catalog.csv")), index=False)
+
+# %%

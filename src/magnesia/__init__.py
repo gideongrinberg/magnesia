@@ -1,7 +1,10 @@
-from importlib.metadata import version as _version, PackageNotFoundError  # noqa: I001
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _version
+from typing import TYPE_CHECKING
 
-from . import data
-from .data import tess
+if TYPE_CHECKING:
+    from . import data
+    from .data import tess
 
 try:
     __version__ = _version(__name__)
